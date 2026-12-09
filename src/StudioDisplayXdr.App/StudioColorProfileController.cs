@@ -7,8 +7,6 @@ namespace StudioDisplayXdr.App;
 internal static class StudioColorProfileController
 {
     private const string ProfileFileName = "StudioDisplayXDR-DisplayP3.icm";
-    private const uint QdcOnlyActivePaths = 0x00000002;
-    private const int ErrorSuccess = 0;
     private const uint ScopeCurrentUser = 0;
     private const uint CptIcc = 0;
     private const uint CpstRgbWorkingSpace = 1;
@@ -94,161 +92,15 @@ internal static class StudioColorProfileController
 
     private static ColorTarget? FindStudioTarget()
     {
-        var err = GetDisplayConfigBufferSizes(QdcOnlyActivePaths, out var pathCount, out var modeCount);
-        if (err != ErrorSuccess)
-        {
-            throw new InvalidOperationException($"GetDisplayConfigBufferSizes failed: {err}");
-        }
-
-        var paths = new PathInfo[pathCount];
-        var modes = new ModeInfo[modeCount];
-        err = QueryDisplayConfig(QdcOnlyActivePaths, ref pathCount, paths, ref modeCount, modes, IntPtr.Zero);
-        if (err != ErrorSuccess)
-        {
-            throw new InvalidOperationException($"QueryDisplayConfig failed: {err}");
-        }
-
-        for (var i = 0; i < pathCount; i++)
-        {
-            var path = paths[i];
-            var source = new SourceName
-            {
-                header =
-                {
-                    type = DisplayConfigDeviceInfoType.GetSourceName,
-                    size = (uint)Marshal.SizeOf<SourceName>(),
-                    adapterId = path.sourceInfo.adapterId,
-                    id = path.sourceInfo.id
-                }
-            };
-            DisplayConfigGetDeviceInfo(ref source);
-
-            var name = new TargetName
-            {
-                header =
-                {
-                    type = DisplayConfigDeviceInfoType.GetTargetName,
-                    size = (uint)Marshal.SizeOf<TargetName>(),
-                    adapterId = path.targetInfo.adapterId,
-                    id = path.targetInfo.id
-                }
-            };
-            DisplayConfigGetDeviceInfo(ref name);
-
-            var monitorName = name.monitorFriendlyDeviceName ?? string.Empty;
-            var monitorPath = name.monitorDevicePath ?? string.Empty;
-            if (monitorName.Contains("Studio", StringComparison.OrdinalIgnoreCase)
-                || monitorName.Contains("XDR", StringComparison.OrdinalIgnoreCase)
-                || monitorPath.Contains("AE42", StringComparison.OrdinalIgnoreCase)
-                || monitorPath.Contains("MS_0001", StringComparison.OrdinalIgnoreCase))
-            {
-                return new ColorTarget(source.viewGdiDeviceName ?? string.Empty, path.sourceInfo.adapterId, path.sourceInfo.id);
-            }
-        }
-
-        return null;
+        // Same target the control panel's display row uses, so profile association follows the
+        // ranked Studio Display XDR match (name, device path, EDID IDs, then native-size fallback).
+        var status = StudioDisplayController.GetStatus();
+        return status is null
+            ? null
+            : new ColorTarget(status.GdiDeviceName, status.SourceAdapterId, status.SourceId);
     }
 
     private sealed record ColorTarget(string GdiDeviceName, DisplayConfigLuid SourceAdapterId, uint SourceId);
-
-    private enum DisplayConfigDeviceInfoType : uint
-    {
-        GetSourceName = 1,
-        GetTargetName = 2
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Rational
-    {
-        public uint numerator;
-        public uint denominator;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct PathSourceInfo
-    {
-        public DisplayConfigLuid adapterId;
-        public uint id;
-        public uint modeInfoIdx;
-        public uint statusFlags;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct PathTargetInfo
-    {
-        public DisplayConfigLuid adapterId;
-        public uint id;
-        public uint modeInfoIdx;
-        public uint outputTechnology;
-        public uint rotation;
-        public uint scaling;
-        public Rational refreshRate;
-        public uint scanLineOrdering;
-        [MarshalAs(UnmanagedType.Bool)] public bool targetAvailable;
-        public uint statusFlags;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct PathInfo
-    {
-        public PathSourceInfo sourceInfo;
-        public PathTargetInfo targetInfo;
-        public uint flags;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ModeInfo
-    {
-        public uint infoType;
-        public uint id;
-        public DisplayConfigLuid adapterId;
-        public ulong a;
-        public ulong b;
-        public ulong c;
-        public ulong d;
-        public ulong e;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct DeviceInfoHeader
-    {
-        public DisplayConfigDeviceInfoType type;
-        public uint size;
-        public DisplayConfigLuid adapterId;
-        public uint id;
-    }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct SourceName
-    {
-        public DeviceInfoHeader header;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string viewGdiDeviceName;
-    }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct TargetName
-    {
-        public DeviceInfoHeader header;
-        public uint flags;
-        public uint outputTechnology;
-        public ushort edidManufactureId;
-        public ushort edidProductCodeId;
-        public uint connectorInstance;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string monitorFriendlyDeviceName;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string monitorDevicePath;
-    }
-
-    [DllImport("user32.dll")]
-    private static extern int GetDisplayConfigBufferSizes(uint flags, out uint pathCount, out uint modeCount);
-
-    [DllImport("user32.dll")]
-    private static extern int QueryDisplayConfig(uint flags, ref uint pathCount, [Out] PathInfo[] paths, ref uint modeCount, [Out] ModeInfo[] modes, IntPtr topologyId);
-
-    [DllImport("user32.dll")]
-    private static extern int DisplayConfigGetDeviceInfo(ref SourceName packet);
-
-    [DllImport("user32.dll")]
-    private static extern int DisplayConfigGetDeviceInfo(ref TargetName packet);
 
     [DllImport("mscms.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern bool InstallColorProfileW(string? machineName, string profileName);

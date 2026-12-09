@@ -234,7 +234,7 @@ public partial class MainWindow : Window
             if (status is null)
             {
                 SignalText.Text = "No active Studio Display XDR signal found.";
-                RefreshRateText.Text = "Connect the display over Thunderbolt or USB4.";
+                RefreshRateText.Text = "Windows did not report the XDR as an active display. Run Check Status or a Support Report.";
                 HdrText.Text = "HDR state is unavailable.";
                 HdrToggle.IsChecked = false;
                 SetDisplayControlsEnabled(false);
@@ -1367,7 +1367,7 @@ public partial class MainWindow : Window
         ConnectionPill.Background = BrushFromHex("#FFF3E0");
         ConnectionDot.Fill = BrushFromHex("#FF9500");
         ConnectionText.Text = "Not found";
-        SubtitleText.Text = "Connect over Thunderbolt or USB4";
+        SubtitleText.Text = "Brightness needs the display's USB connection";
     }
 
     private static SolidColorBrush BrushFromHex(string color)
