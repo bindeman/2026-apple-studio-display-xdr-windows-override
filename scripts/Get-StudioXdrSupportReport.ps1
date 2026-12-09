@@ -27,17 +27,39 @@ function Add-Section {
 
     Add-Line ""
     Add-Line "== $Title =="
+
+    # Collect output as it streams, so a terminating error late in a section keeps everything
+    # the section printed before it. Previously one NVIDIA "Not supported" WMI error replaced
+    # the whole display section with a single ERROR line (GitHub issue #4).
+    $items = New-Object System.Collections.Generic.List[object]
+    $errorMessage = $null
     try {
-        $text = (& $Body *>&1 | Out-String -Width 240).TrimEnd()
-        if ([string]::IsNullOrWhiteSpace($text)) {
-            Add-Line "(no output)"
-        }
-        else {
-            Add-Line $text
-        }
+        & $Body *>&1 | ForEach-Object { $items.Add($_) }
     }
     catch {
-        Add-Line "ERROR: $($_.Exception.Message)"
+        $errorMessage = $_.Exception.Message
+    }
+
+    $text = ""
+    if ($items.Count -gt 0) {
+        try {
+            $text = ($items | Out-String -Width 240).TrimEnd()
+        }
+        catch {
+            # A section that failed mid-table leaves formatter records out of sequence.
+            $text = (($items | ForEach-Object { "$_" }) -join [Environment]::NewLine).TrimEnd()
+        }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($text)) {
+        Add-Line $text
+    }
+    elseif (-not $errorMessage) {
+        Add-Line "(no output)"
+    }
+
+    if ($errorMessage) {
+        Add-Line "ERROR: $errorMessage"
     }
 }
 
