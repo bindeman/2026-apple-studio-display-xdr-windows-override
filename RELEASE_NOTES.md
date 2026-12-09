@@ -1,5 +1,25 @@
 # Release Notes
 
+## Unreleased
+
+### Fixed
+
+- The control panel, `Enable-HDR.cmd`, the 5K120 mode test, color-profile install/uninstall, `Check-Status.cmd` and support reports now find the Studio Display XDR when Windows does not name it "Studio XDR" (GitHub issue #4: an RTX 4090 over a DisplayPort-to-USB-C cable, labeled "Wired Display" in Windows Settings). Matching now also uses the EDID vendor/product IDs (`APP` / `AE42`), the `DISPLAY\Default_Monitor` fallback node, and, as a last resort, the only active `5120 x 2880` target. Every tool uses the same rules.
+- `Enable-StudioXdrHdr.ps1`, `Set-StudioXdrDisplayMode.ps1`, `Install-StudioXdrColorProfile.ps1`, `Uninstall-StudioDisplayXdrSupport.ps1` and the control panel's color-profile action declared `DISPLAYCONFIG_MODE_INFO` as 56 bytes instead of 64, so `QueryDisplayConfig` wrote past the end of the mode array.
+- `Get-StudioXdrStatus.ps1` no longer stops at the first failing section. NVIDIA drivers answer "Not supported" for `WmiMonitorListedSupportedSourceModes`, which used to blank the whole "Display Mode And Monitor EDID" section of a support report. Support-report sections now keep their output when a later step fails.
+- `Check-Status.cmd` no longer reports "Advanced Color is not supported" when it simply found no display to ask, and no longer tells DisplayPort users to install the EDID override first.
+
+### Added
+
+- `edid/studio-display-xdr-ae42-no-tiles.bin` and `Install-StudioXdr.cmd -NoTiles`: the XDR EDID without its DisplayID Tiled Display Topology block (tag `0x12`), for NVIDIA DisplayPort-to-USB-C setups on drivers older than 621.47 (GitHub issue #5).
+- The EDID installer also picks `DISPLAY\Default_Monitor` and `DISPLAY\APPAE42` monitor nodes, and `-MonitorInstanceId` accepts several comma-separated instances, including one that is not currently present (GitHub issue #5).
+- Support reports list every active DisplayConfig target (name, device path, EDID IDs, size, Advanced Color state) and every present monitor's EDID: identity, checksums, tiled-topology block, HDR metadata, and any override.
+- Documentation for the NVIDIA DisplayPort-to-USB-C path: update to NVIDIA driver 621.47 or newer first, with no override needed (GitHub issue #6).
+
+### Changed
+
+- The guided installer defaults to skipping the EDID override when Windows already reads the display's own EDID (`DISPLAY\APPAE42`).
+
 ## v0.1.0
 
 First tagged release. Two downloads:

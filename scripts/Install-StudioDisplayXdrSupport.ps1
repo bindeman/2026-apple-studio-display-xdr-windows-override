@@ -76,7 +76,7 @@ function Get-StudioMonitorSummary {
         Where-Object {
             $name = -join ($_.UserFriendlyName | Where-Object { $_ } | ForEach-Object { [char]$_ })
             $instance = $_.InstanceName
-            $name -match "Studio|XDR" -or $instance -match "DISPLAY\\MS_0001"
+            $name -match "Studio|XDR" -or $instance -match "DISPLAY\\(MS_0001|Default_Monitor|APPAE42)\\"
         } |
         Select-Object -First 1
 
@@ -397,7 +397,20 @@ elseif (Find-ControlPanelApp -Root $repoRoot) {
     Write-Host "Brightness control uses the PowerShell tray (Studio-Display-XDR.cmd / Apple-Brightness-Tray.cmd). No .NET runtime is required."
 }
 
-if (-not $SkipEdid -and (Confirm-Step "Install or refresh the Studio Display XDR EDID override?")) {
+# The override replaces a fallback EDID (DISPLAY\MS_0001 on Thunderbolt/USB4, DISPLAY\Default_Monitor
+# on older NVIDIA drivers over DisplayPort). When Windows already reads the XDR's own EDID, it is
+# not needed: NVIDIA 621.47 and newer run 5K @ 120 Hz over DisplayPort-to-USB-C without it
+# (GitHub issue #6).
+$edidDefault = $true
+if ($studioMonitor -and $studioMonitor.InstanceName -match "DISPLAY\\APPAE42\\") {
+    Write-Host ""
+    Write-Host "Windows already reads the Studio Display XDR's own EDID ($($studioMonitor.InstanceName))."
+    Write-Host "The EDID override is only needed when Windows shows a fallback monitor such as DISPLAY\MS_0001 or DISPLAY\Default_Monitor."
+    Write-Host "NVIDIA DisplayPort-to-USB-C cable without 5K @ 120 Hz: update to NVIDIA driver 621.47 or newer. On an older driver, run Install-StudioXdr.cmd -NoTiles."
+    $edidDefault = $false
+}
+
+if (-not $SkipEdid -and (Confirm-Step "Install or refresh the Studio Display XDR EDID override?" $edidDefault)) {
     Write-Step "Installing EDID override"
     $installArgs = @()
     if ($Force) { $installArgs += "-Force" }

@@ -1,6 +1,13 @@
 param(
     [string]$EdidPath = "",
-    [string]$MonitorInstanceId = "",
+    # One or more monitor instance IDs (comma-separated from a .cmd launcher). An instance that
+    # is not currently present is accepted when its registry key exists: some NVIDIA drivers
+    # switch the XDR between DISPLAY\APPAE42 and DISPLAY\Default_Monitor (GitHub issue #5).
+    [string[]]$MonitorInstanceId = @(),
+    # Use edid\studio-display-xdr-ae42-no-tiles.bin, the XDR EDID without its DisplayID tiled
+    # topology block. Only for NVIDIA DisplayPort-to-USB-C paths on drivers older than 621.47;
+    # 621.47 and newer run 5K @ 120 Hz from the display's own EDID (GitHub issues #5 and #6).
+    [switch]$NoTiles,
     [switch]$Force
 )
 
@@ -51,23 +58,41 @@ function Backup-MonitorEdids([string]$backupDir) {
     $outFile
 }
 
-function Find-StudioMonitor {
+function Find-StudioMonitors {
     $present = @(Get-PnpDevice -Class Monitor -PresentOnly | Where-Object { $_.InstanceId -match "^DISPLAY\\" })
+
+    $requested = @($MonitorInstanceId | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($requested.Count -gt 0) {
+        foreach ($id in $requested) {
+            $match = $present | Where-Object { $_.InstanceId -ieq $id } | Select-Object -First 1
+            if ($match) {
+                $match
+                continue
+            }
+
+            $null = Get-DisplayRegistryPath $id
+            if (-not (Test-Path -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Enum\$id")) {
+                throw "Requested monitor instance was not found in the registry: $id"
+            }
+
+            Write-Warning "$id is not currently present. Writing the override to its registry key anyway."
+            [pscustomobject]@{ FriendlyName = "(not present)"; InstanceId = $id }
+        }
+        return
+    }
+
     if ($present.Count -eq 0) {
         throw "No active monitor devices found."
     }
 
-    if ($MonitorInstanceId) {
-        $match = $present | Where-Object { $_.InstanceId -ieq $MonitorInstanceId } | Select-Object -First 1
-        if (-not $match) {
-            throw "Requested monitor instance is not currently present: $MonitorInstanceId"
+    # Fallback nodes Windows creates when it cannot read the XDR's EDID come first:
+    # DISPLAY\MS_0001 on Thunderbolt/USB4, DISPLAY\Default_Monitor on older NVIDIA drivers over
+    # DisplayPort (GitHub issue #5). Then the XDR's own node, for the -NoTiles variant.
+    foreach ($pattern in @("^DISPLAY\\MS_0001\\", "^DISPLAY\\Default_Monitor\\", "^DISPLAY\\APPAE42\\")) {
+        $match = $present | Where-Object { $_.InstanceId -match $pattern } | Select-Object -First 1
+        if ($match) {
+            return $match
         }
-        return $match
-    }
-
-    $fallback = $present | Where-Object { $_.InstanceId -match "^DISPLAY\\MS_0001\\" } | Select-Object -First 1
-    if ($fallback) {
-        return $fallback
     }
 
     if ($present.Count -eq 1) {
@@ -122,8 +147,12 @@ function Install-Override([string]$deviceParametersPath, [byte[]]$edid) {
 Assert-Admin
 
 $repoRoot = Get-RepoRoot
+if ($NoTiles -and $EdidPath) {
+    throw "Pass either -NoTiles or -EdidPath, not both."
+}
 if (-not $EdidPath) {
-    $EdidPath = Join-Path $repoRoot "edid\studio-display-xdr-ae42.bin"
+    $edidFile = if ($NoTiles) { "studio-display-xdr-ae42-no-tiles.bin" } else { "studio-display-xdr-ae42.bin" }
+    $EdidPath = Join-Path $repoRoot "edid\$edidFile"
 }
 
 if (-not (Test-Path -LiteralPath $EdidPath)) {
@@ -131,23 +160,34 @@ if (-not (Test-Path -LiteralPath $EdidPath)) {
 }
 
 $edid = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $EdidPath))
-$monitor = Find-StudioMonitor
-$deviceParametersPath = Get-DisplayRegistryPath $monitor.InstanceId
+$monitors = @(Find-StudioMonitors)
 
-Write-Host "Selected monitor:"
-Write-Host "  $($monitor.FriendlyName)"
-Write-Host "  $($monitor.InstanceId)"
+Write-Host "Selected monitor(s):"
+foreach ($monitor in $monitors) {
+    Write-Host "  $($monitor.FriendlyName)  $($monitor.InstanceId)"
+}
+Write-Host "EDID file:"
+Write-Host "  $EdidPath"
 Write-Host ""
+
+if (-not $NoTiles -and @($monitors | Where-Object { $_.InstanceId -match "^DISPLAY\\APPAE42\\" }).Count -gt 0) {
+    Write-Host "Windows already reads this display's own EDID (DISPLAY\APPAE42)." -ForegroundColor Yellow
+    Write-Host "On an NVIDIA DisplayPort-to-USB-C cable, update to NVIDIA driver 621.47 or newer before using an override."
+    Write-Host "On an older NVIDIA driver, run Install-StudioXdr.cmd -NoTiles instead. See docs\displayport-adapters.md."
+    Write-Host ""
+}
 
 $backupFile = Backup-MonitorEdids (Join-Path $repoRoot "backups")
 Write-Host "Backed up current EDIDs:"
 Write-Host "  $backupFile"
 Write-Host ""
 
-Install-Override $deviceParametersPath $edid
-
-Write-Host "Installed Studio Display XDR EDID override." -ForegroundColor Green
-Write-Host "  Registry key: $deviceParametersPath\EDID_OVERRIDE"
+foreach ($monitor in $monitors) {
+    $deviceParametersPath = Get-DisplayRegistryPath $monitor.InstanceId
+    Install-Override $deviceParametersPath $edid
+    Write-Host "Installed Studio Display XDR EDID override." -ForegroundColor Green
+    Write-Host "  Registry key: $deviceParametersPath\EDID_OVERRIDE"
+}
 Write-Host "  EDID blocks:  $([int]($edid.Length / 128)) ($($edid.Length) bytes)"
 Write-Host "  PowerShell:   $($PSVersionTable.PSVersion)"
 Write-Host ""
