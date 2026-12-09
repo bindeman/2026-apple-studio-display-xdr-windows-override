@@ -129,6 +129,7 @@ try {
         "Brightness-Status.cmd",
         "Uninstall-Override.cmd",
         "edid/studio-display-xdr-ae42.bin",
+        "edid/studio-display-xdr-ae42-no-tiles.bin",
         "profiles/StudioDisplayXDR-DisplayP3.icm",
         "drivers/StudioXdrAmbientWinUsb.inf",
         "docs/auto-brightness.md",
@@ -155,6 +156,7 @@ try {
         "scripts/Test-StudioDisplayXdrPackage.ps1",
         "scripts/Test-StudioDisplayXdrRelease.ps1",
         "scripts/Get-StudioXdrStatus.ps1",
+        "scripts/StudioXdrEdid.ps1",
         "scripts/Test-StudioXdrReadiness.ps1",
         "scripts/Test-StudioXdrAmbientPreflight.ps1",
         "scripts/Test-StudioXdrAmbientDriverTarget.ps1",
@@ -217,6 +219,18 @@ try {
     $edid = Read-ZipEntryBytes -Entries $entries -Path "edid/studio-display-xdr-ae42.bin"
     $edidLooksValid = $edid -and $edid.Length -ge 128 -and
         $edid[0] -eq 0x00 -and $edid[1] -eq 0xFF -and $edid[2] -eq 0xFF -and $edid[3] -eq 0xFF
+
+    # The tiles-removed variant (Install-StudioXdr.cmd -NoTiles) must keep the XDR identity,
+    # valid checksums and HDR metadata, and must not carry a DisplayID tiled topology block.
+    . (Join-Path $PSScriptRoot "StudioXdrEdid.ps1")
+    $edidSummary = Get-StudioXdrEdidSummary -Edid $edid
+    $noTilesSummary = Get-StudioXdrEdidSummary -Edid (Read-ZipEntryBytes -Entries $entries -Path "edid/studio-display-xdr-ae42-no-tiles.bin")
+    $edidVariantsLookValid =
+        $edidSummary -and $noTilesSummary -and
+        $edidSummary.ChecksumsOk -and $edidSummary.TiledTopologyBlock -and $edidSummary.HdrStaticMetadata -and
+        $noTilesSummary.ChecksumsOk -and -not $noTilesSummary.TiledTopologyBlock -and $noTilesSummary.HdrStaticMetadata -and
+        "$($noTilesSummary.Manufacturer)$($noTilesSummary.Product)" -eq "APPAE42" -and $noTilesSummary.Name -eq "Studio XDR" -and
+        $noTilesSummary.Blocks -eq $edidSummary.Blocks
 
     $profile = Read-ZipEntryBytes -Entries $entries -Path "profiles/StudioDisplayXDR-DisplayP3.icm"
     $profileLooksValid = $profile -and $profile.Length -ge 128 -and
@@ -336,6 +350,7 @@ try {
 
     $contentChecks = @(
         [pscustomobject]@{ Check = "EDID header"; OK = [bool]$edidLooksValid },
+        [pscustomobject]@{ Check = "EDID variants: stock tiled, -NoTiles untiled, checksums, HDR"; OK = [bool]$edidVariantsLookValid },
         [pscustomobject]@{ Check = "ICC acsp signature"; OK = [bool]$profileLooksValid },
         [pscustomobject]@{ Check = "Ambient WinUSB INF exact MI_08 target"; OK = [bool]$ambientInfTargetsExactMi08 },
         [pscustomobject]@{ Check = "Ambient test-signed catalog not bundled"; OK = [bool]$ambientSignedCatalogNotBundled },

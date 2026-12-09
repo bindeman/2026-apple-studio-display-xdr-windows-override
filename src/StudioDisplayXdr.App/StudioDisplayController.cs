@@ -25,7 +25,15 @@ internal sealed record StudioDisplayStatus(
     uint BitsPerColorChannel,
     uint ColorEncoding,
     DisplayConfigLuid AdapterId,
-    uint TargetId);
+    uint TargetId,
+    DisplayConfigLuid SourceAdapterId,
+    uint SourceId,
+    string MatchedBy)
+{
+    public bool IsNativeSize =>
+        StudioDisplayIdentity.IsNativeSize(SourceWidth, SourceHeight)
+        || StudioDisplayIdentity.IsNativeSize(TargetActiveWidth, TargetActiveHeight);
+}
 
 internal static class StudioDisplayController
 {
@@ -42,7 +50,30 @@ internal static class StudioDisplayController
 
     public static StudioDisplayStatus? GetStatus()
     {
-        return GetActiveTargets().FirstOrDefault(IsStudioTarget);
+        var targets = GetActiveTargets();
+
+        StudioDisplayStatus? best = null;
+        var bestRank = int.MaxValue;
+        foreach (var (status, rank) in targets)
+        {
+            if (rank > 0 && rank < bestRank)
+            {
+                best = status;
+                bestRank = rank;
+            }
+        }
+
+        if (best is not null)
+        {
+            return best;
+        }
+
+        // Nothing identified the display. If exactly one active target runs at the XDR's
+        // native size, it is almost certainly the XDR under an unexpected monitor identity.
+        var native = targets.Where(t => t.Status.IsNativeSize).ToList();
+        return native.Count == 1
+            ? native[0].Status with { MatchedBy = "only active 5120 x 2880 target" }
+            : null;
     }
 
     public static string SetRefreshRate(int refreshRate)
@@ -145,7 +176,7 @@ internal static class StudioDisplayController
         return enabled ? "HDR is on." : "HDR is off.";
     }
 
-    private static List<StudioDisplayStatus> GetActiveTargets()
+    private static List<(StudioDisplayStatus Status, int Rank)> GetActiveTargets()
     {
         var err = GetDisplayConfigBufferSizes(QdcOnlyActivePaths, out var pathCount, out var modeCount);
         if (err != ErrorSuccess)
@@ -161,7 +192,7 @@ internal static class StudioDisplayController
             throw new InvalidOperationException($"QueryDisplayConfig failed: {err}");
         }
 
-        var targets = new List<StudioDisplayStatus>();
+        var targets = new List<(StudioDisplayStatus Status, int Rank)>();
         for (var i = 0; i < pathCount; i++)
         {
             var path = paths[i];
@@ -225,7 +256,14 @@ internal static class StudioDisplayController
                 pixelClock = Math.Round(signal.pixelRate / 1_000_000.0, 3);
             }
 
-            targets.Add(new StudioDisplayStatus(
+            var (rank, reason) = StudioDisplayIdentity.Match(
+                name.monitorFriendlyDeviceName,
+                name.monitorDevicePath,
+                name.flags,
+                name.edidManufactureId,
+                name.edidProductCodeId);
+
+            targets.Add((new StudioDisplayStatus(
                 name.monitorFriendlyDeviceName ?? string.Empty,
                 name.monitorDevicePath ?? string.Empty,
                 source.viewGdiDeviceName ?? string.Empty,
@@ -240,19 +278,13 @@ internal static class StudioDisplayController
                 color.bitsPerColorChannel,
                 color.colorEncoding,
                 path.targetInfo.adapterId,
-                path.targetInfo.id));
+                path.targetInfo.id,
+                path.sourceInfo.adapterId,
+                path.sourceInfo.id,
+                reason), rank));
         }
 
         return targets;
-    }
-
-    private static bool IsStudioTarget(StudioDisplayStatus target)
-    {
-        return target.MonitorName.Contains("Studio", StringComparison.OrdinalIgnoreCase)
-            || target.MonitorName.Contains("XDR", StringComparison.OrdinalIgnoreCase)
-            || target.MonitorPath.Contains("AE42", StringComparison.OrdinalIgnoreCase)
-            || target.MonitorPath.Contains("MS_0001", StringComparison.OrdinalIgnoreCase)
-            || target.MonitorPath.Contains("APP", StringComparison.OrdinalIgnoreCase);
     }
 
     private static double Ratio(Rational rational)

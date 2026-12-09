@@ -5,6 +5,8 @@ param(
     # another monitor when the Apple display is black.
     [switch]$All,
     # With -All: also remove EDID_OVERRIDE keys created by other tools (for example CRU).
+    # Without -All: also remove another tool's override on a DISPLAY\Default_Monitor or
+    # DISPLAY\APPAE42 node.
     [switch]$Force
 )
 
@@ -71,7 +73,9 @@ else {
     if ($MonitorInstanceId) {
         $targets = @($present | Where-Object { $_.InstanceId -ieq $MonitorInstanceId })
     } else {
-        $targets = @($present | Where-Object { $_.InstanceId -match "^DISPLAY\\MS_0001\\" -or $_.FriendlyName -match "Studio XDR|Generic Monitor" })
+        # DISPLAY\Default_Monitor and DISPLAY\APPAE42 are where NVIDIA DisplayPort-to-USB-C setups
+        # put the override (GitHub issue #5).
+        $targets = @($present | Where-Object { $_.InstanceId -match "^DISPLAY\\(MS_0001|Default_Monitor|APPAE42)\\" -or $_.FriendlyName -match "Studio XDR|Generic Monitor" })
     }
 
     if ($targets.Count -eq 0) {
@@ -82,6 +86,14 @@ else {
         $deviceParametersPath = Get-DisplayRegistryPath $target.InstanceId
         $overridePath = Join-Path $deviceParametersPath "EDID_OVERRIDE"
         if (Test-Path $overridePath) {
+            # The Default_Monitor / APPAE42 nodes may carry an override from another tool such as
+            # CRU; only remove those when this project wrote them, unless named explicitly.
+            $name = Get-OverrideName $overridePath
+            $newNode = $target.InstanceId -match "^DISPLAY\\(Default_Monitor|APPAE42)\\"
+            if ($newNode -and -not $MonitorInstanceId -and $name -ne "Studio XDR" -and -not $Force) {
+                Write-Host "Kept EDID override '$name' on $($target.InstanceId): not created by this project. Pass -MonitorInstanceId or -Force to remove it."
+                continue
+            }
             Remove-Item -Path $overridePath -Recurse -Force
             $removed++
             Write-Host "Removed EDID override from $($target.InstanceId)"

@@ -29,8 +29,10 @@ function Get-FieldValue {
         [string]$Name
     )
 
-    $match = [regex]::Match($Text, "(?m)^\s*$([regex]::Escape($Name))\s*:\s*(.+?)\s*$")
-    if ($match.Success) {
+    # [ \t]* rather than \s* after the colon: \s also matches newlines, so an empty field
+    # (for example a monitor without a friendly name) used to return the next line's text.
+    $match = [regex]::Match($Text, "(?m)^[ \t]*$([regex]::Escape($Name))[ \t]*:[ \t]*(.*?)[ \t]*\r?$")
+    if ($match.Success -and $match.Groups[1].Value.Trim()) {
         return $match.Groups[1].Value.Trim()
     }
 
@@ -46,6 +48,7 @@ if (-not $Json) {
 $colorStatusText = ""
 try {
     $colorStatusText = (& (Join-Path $PSScriptRoot "Get-StudioXdrColorStatus.ps1") *>&1 | Out-String -Width 220)
+    $matchedBy = Get-FieldValue -Text $colorStatusText -Name "MatchedBy"
     $monitorName = Get-FieldValue -Text $colorStatusText -Name "MonitorName"
     $sourceWidth = [int](Get-FieldValue -Text $colorStatusText -Name "SourceWidth")
     $sourceHeight = [int](Get-FieldValue -Text $colorStatusText -Name "SourceHeight")
@@ -56,8 +59,9 @@ try {
     $advancedColorEnabled = Get-FieldValue -Text $colorStatusText -Name "AdvancedColorEnabled"
     $bitsPerChannel = Get-FieldValue -Text $colorStatusText -Name "BitsPerColorChannel"
 
-    if ($monitorName) {
-        Add-Check "Display target" "Pass" "$monitorName on $((Get-FieldValue -Text $colorStatusText -Name "GdiDeviceName"))"
+    if ($matchedBy) {
+        $label = if ($monitorName) { $monitorName } else { "Unnamed monitor" }
+        Add-Check "Display target" "Pass" "$label on $((Get-FieldValue -Text $colorStatusText -Name "GdiDeviceName")), matched by $matchedBy."
     }
     else {
         Add-Check "Display target" "Fail" "No active Studio Display XDR DisplayConfig target found."
@@ -85,7 +89,10 @@ try {
         Add-Check "Refresh rate" "Warn" "Could not determine active refresh rate."
     }
 
-    if ($advancedColorSupported -eq "True") {
+    if (-not $matchedBy) {
+        Add-Check "HDR / Advanced Color" "Warn" "Unknown: no Studio Display XDR DisplayConfig target was found to query."
+    }
+    elseif ($advancedColorSupported -eq "True") {
         $hdrState = if ($advancedColorEnabled -eq "True") { "on" } else { "off" }
         Add-Check "HDR / Advanced Color" "Info" "Supported, currently $hdrState; Windows reports $bitsPerChannel bits per channel."
     }
@@ -267,12 +274,22 @@ if ($warnings.Count -gt 0) {
                 Write-Host "- Reconnect over Thunderbolt/USB4. Video-only adapters usually cannot expose Apple HID brightness control."
                 break
             }
+            "Display target" {
+                Write-Host "- Run Support-Report.cmd and attach it to a GitHub issue. Its 'All active DisplayConfig targets' list shows what Windows calls the XDR on this GPU path."
+                Write-Host "- NVIDIA GPU with a DisplayPort-to-USB-C cable: update to NVIDIA driver 621.47 or newer before trying an EDID override."
+                break
+            }
+            "HDR / Advanced Color" {
+                Write-Host "- If Windows Settings hides the HDR toggle, run Enable-HDR.cmd. It forces Advanced Color on the matched XDR target and prints the result."
+                break
+            }
             "Native resolution" {
-                Write-Host "- Reboot after installing the EDID override, then select 5120 x 2880 in Windows Display Settings."
+                Write-Host "- Thunderbolt/USB4 fallback monitor (DISPLAY\MS_0001): install the EDID override, reboot, then select 5120 x 2880 in Windows Display Settings."
+                Write-Host "- NVIDIA DisplayPort-to-USB-C cable: update to NVIDIA driver 621.47 or newer first; see docs\displayport-adapters.md."
                 break
             }
             "5K120 mode test" {
-                Write-Host "- Reboot after the EDID override and check GPU/Thunderbolt link state before applying 120 Hz."
+                Write-Host "- Check the GPU link (Thunderbolt/USB4, or the NVIDIA driver version on a DisplayPort cable) before applying 120 Hz."
                 break
             }
             "Camera" {

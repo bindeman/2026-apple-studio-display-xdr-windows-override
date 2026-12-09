@@ -27,6 +27,8 @@ The display itself is capable of 5K/120/HDR. Linux reports confirm the display e
 
 This project installs a complete Studio Display XDR EDID override so Windows can expose the native mode.
 
+> **NVIDIA GPU with a DisplayPort-to-USB-C cable?** Update to NVIDIA driver **621.47 or newer** before anything else. It runs `5120 x 2880 @ 120 Hz` from the display's own EDID, with no override ([issue #6](https://github.com/bindeman/2026-apple-studio-display-xdr-windows-override/issues/6)). Older NVIDIA drivers need the tiles-removed EDID (`Install-StudioXdr.cmd -NoTiles`). Details: [docs/displayport-adapters.md](docs/displayport-adapters.md#nvidia-displayport-to-usb-c).
+
 ## Tested Setup
 
 Primary tested Windows setup:
@@ -97,6 +99,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\Install-StudioXdrEdidOverride
 ```
 
 The installer backs up the current monitor EDIDs under `backups\`, writes the override to the monitor's `EDID_OVERRIDE` registry key, and prints the key it changed. Nothing changes on screen until you reboot.
+
+For an NVIDIA DisplayPort-to-USB-C cable on a driver older than 621.47, add `-NoTiles` to install the EDID without its DisplayID tiled topology block. `-MonitorInstanceId` accepts several comma-separated instance IDs; see [docs/displayport-adapters.md](docs/displayport-adapters.md#tiles-removed-edid-for-older-nvidia-drivers).
 
 > Packages before `v0.1.0` ended the installer with `Select-Object : Property "PSObject" cannot be found` under Windows PowerShell 5.1 ([issue #3](https://github.com/bindeman/2026-apple-studio-display-xdr-windows-override/issues/3)). The override had already been written at that point, so a reboot still enabled 5K. `v0.1.0` fixes the error.
 
@@ -351,9 +355,9 @@ The HDR script verifies the Advanced Color state through the Windows DisplayConf
 
 The installer:
 
-1. Finds the active monitor node, usually `DISPLAY\MS_0001`.
+1. Finds the active monitor node: `DISPLAY\MS_0001` (Thunderbolt/USB4 fallback), then `DISPLAY\Default_Monitor` (older NVIDIA drivers over DisplayPort), then `DISPLAY\APPAE42`.
 2. Backs up current monitor EDIDs into `backups/`.
-3. Writes `EDID_OVERRIDE` blocks from `edid/studio-display-xdr-ae42.bin`.
+3. Writes `EDID_OVERRIDE` blocks from `edid/studio-display-xdr-ae42.bin`, or from `edid/studio-display-xdr-ae42-no-tiles.bin` with `-NoTiles`. The guided installer defaults to skipping this step when Windows already reads the display's own EDID (`DISPLAY\APPAE42`).
 4. Offers Windows HDR / Advanced Color enablement.
 5. Tests whether Windows accepts `5120 x 2880 @ 120 Hz` and can apply it when explicitly confirmed.
 6. Offers the experimental native-sensor paths for automatic brightness, both defaulting to no:
@@ -461,7 +465,9 @@ This forces Windows, the GPU driver, and the Thunderbolt/DisplayPort link to ret
 
 ## DisplayPort Adapter Notes
 
-The known-good path is Thunderbolt/USB4 from the PC to the Studio Display XDR.
+The original known-good path is Thunderbolt/USB4 from the PC to the Studio Display XDR.
+
+NVIDIA RTX 40-series DisplayPort output through a DisplayPort-to-USB-C cable also runs `5K @ 120 Hz` with NVIDIA driver 621.47 or newer and no EDID override. Older NVIDIA drivers stop at `5K @ 60 Hz` because of the EDID's DisplayID tiled topology block; `Install-StudioXdr.cmd -NoTiles` installs an EDID without it ([issues #5 and #6](https://github.com/bindeman/2026-apple-studio-display-xdr-windows-override/issues/5)).
 
 A DisplayPort-to-USB-C/Thunderbolt adapter that produces a black screen is usually not fixable with an EDID override because Windows never sees a monitor to override. Direction also matters: most `USB-C to DisplayPort` cables are the wrong direction for Apple displays.
 
@@ -666,7 +672,7 @@ This repo no longer requires Custom Resolution Utility for the primary path.
 
 CRU remains useful for inspection and manual fallback:
 
-1. Select the active `Generic` / `MS_0001` display.
+1. Select the active `Generic` / `MS_0001` (or `Default_Monitor`) display.
 2. Import `edid/studio-display-xdr-ae42.bin`.
 3. Choose `Import complete EDID`.
 4. Restart the graphics driver or reboot.

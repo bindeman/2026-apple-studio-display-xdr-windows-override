@@ -19,7 +19,7 @@ This project aims to make Studio Display XDR feel as close as possible to first-
 | P3 / Adobe RGB | Partial | EDID + generated profile | Apple documents that non-macOS hosts use EDID/DisplayID and are color-space-limited to P3 even when BT.2020 capability is reported. |
 | Webcam, microphone, speakers | Working locally | no custom driver | Enumerate as standard Windows camera and USB audio devices. |
 | Adaptive Sync / tearing | Diagnostic packaged | `Check-Gaming.cmd`, `Get-StudioXdrGamingStatus.ps1`, `docs/gaming-tearing.md` | Apple documents Adaptive Sync support, but Windows behavior depends on GPU driver, mode timing, VRR/G-SYNC state, HDR, and the game swapchain. |
-| DisplayPort adapter path | Hardware dependent | docs only | Thunderbolt/USB4 is the known-good path. A black-screen DP-to-USB-C path usually leaves Windows with no monitor to override. |
+| DisplayPort adapter path | Hardware dependent | `docs/displayport-adapters.md`, `Install-StudioXdr.cmd -NoTiles` | Thunderbolt/USB4 is the original known-good path. NVIDIA RTX 40-series over a DisplayPort-to-USB-C cable runs 5K @ 120 Hz with NVIDIA driver 621.47+ and no override (issue #6); older drivers need the tiles-removed EDID (issue #5). HDR on that path is unconfirmed (issue #4). A black-screen DP-to-USB-C path usually leaves Windows with no monitor to override. |
 
 Run `Check-Status.cmd` for a concise local readiness summary and next steps.
 
